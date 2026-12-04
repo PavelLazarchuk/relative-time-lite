@@ -47,6 +47,21 @@ describe('createRelativeTimeStore', () => {
         expect(store.getSnapshot()).toBe(first);
     });
 
+    it('steps a future target down into minutes on time', () => {
+        const store = createRelativeTimeStore(NOW.getTime() + 61 * MINUTE, { locale: 'en' });
+        const unsubscribe = store.subscribe(() => {});
+
+        expect(store.getSnapshot()).toBe('in 1 hour');
+
+        vi.advanceTimersByTime(89_999);
+        expect(store.getSnapshot()).toBe('in 1 hour');
+
+        vi.advanceTimersByTime(2);
+        expect(store.getSnapshot()).toBe('in 59 minutes');
+
+        unsubscribe();
+    });
+
     it('advances through units as time passes', () => {
         const store = createRelativeTimeStore(NOW.getTime(), { locale: 'en' });
         const listener = vi.fn();
@@ -117,7 +132,37 @@ describe('createRelativeTimeStore', () => {
         });
 
         it('paces the future the same way it paces the past', () => {
-            expect(delayFor(3 * HOUR + 20 * MINUTE)).toBe(50 * MINUTE);
+            expect(delayFor(3 * HOUR + 20 * MINUTE)).toBe(50 * MINUTE + 1);
+        });
+
+        it('wakes a future target when it drops into the finer unit', () => {
+            expect(delayFor(61 * MINUTE)).toBe(90_001);
+            expect(delayFor(25 * HOUR)).toBe(90 * MINUTE + 1);
+            expect(delayFor(61 * MINUTE, { rounding: 'floor' })).toBe(MINUTE + 1);
+            expect(delayFor(61 * MINUTE, { minUnit: 'hour' })).toBe(31 * MINUTE + 1);
+            expect(delayFor(70_000, { justNowSeconds: 65 })).toBe(5_001);
+        });
+
+        it('polls a future calendar crossing hourly once the estimate has passed it', () => {
+            vi.setSystemTime(new Date('2024-02-01T00:00:00.000Z'));
+            const setTimeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+            const store = createRelativeTimeStore(new Date('2024-03-01T12:00:00.000Z'), {
+                locale: 'en',
+            });
+            const stop = store.subscribe(() => {});
+
+            expect(store.getSnapshot()).toBe('next month');
+            expect(setTimeoutSpy.mock.calls[setTimeoutSpy.mock.calls.length - 1]?.[1]).toBe(HOUR);
+
+            stop();
+            setTimeoutSpy.mockRestore();
+        });
+
+        it('closes in on a future calendar unit from the right side', () => {
+            const delay = delayFor(40 * DAY);
+
+            expect(delay).toBeGreaterThan(0);
+            expect(delay).toBeLessThan(5 * DAY);
         });
 
         it('closes in on the crossing for units of no fixed length', () => {

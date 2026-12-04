@@ -2,13 +2,13 @@
     {
         "name": "relative-time-lite",
         "path": "dist/index.js",
-        "limit": "2.5 kB",
+        "limit": "2.55 kB",
         "gzip": true
     },
     {
         "name": "relative-time-lite (cjs)",
         "path": "dist/index.cjs",
-        "limit": "2.6 kB",
+        "limit": "2.65 kB",
         "gzip": true
     },
     {
@@ -29,7 +29,7 @@
         "name": "relative-time-lite/react",
         "path": "dist/react/index.js",
         "import": "{ useRelativeTime }",
-        "limit": "2.9 kB",
+        "limit": "3 kB",
         "gzip": true,
         "ignore": ["react"]
     }

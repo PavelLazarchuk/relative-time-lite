@@ -6,7 +6,7 @@ const HOUR = 3_600_000;
 const DAY = 86_400_000;
 const WEEK = 604_800_000;
 
-const UNITS: RelativeTimeUnit[] = [
+export const UNITS: RelativeTimeUnit[] = [
     'second',
     'minute',
     'hour',
@@ -23,8 +23,20 @@ const quantize = (n: number, floor: boolean) => (floor ? Math.trunc(n) : round(n
 
 const OFFSET = /([+-])(\d+):?(\d\d)?/;
 
-let zoneTag: string | undefined;
-let zoneFormat: Intl.DateTimeFormat;
+const zoneFormats = new Map<string, Intl.DateTimeFormat>();
+
+function zoneFormat(timeZone: string): Intl.DateTimeFormat {
+    let format = zoneFormats.get(timeZone);
+
+    if (format === undefined) {
+        if (zoneFormats.size >= 8) zoneFormats.delete(zoneFormats.keys().next().value!);
+
+        format = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longOffset' });
+        zoneFormats.set(timeZone, format);
+    }
+
+    return format;
+}
 
 /**
  * How far `timeZone` is from UTC at `ms`, in milliseconds — the zone's own
@@ -36,16 +48,12 @@ let zoneFormat: Intl.DateTimeFormat;
  * calendar fields by hand; a zone sitting exactly on UTC may say a bare "GMT",
  * which matches nothing and reads back as the zero it is.
  *
- * One formatter is kept, not a map of them: a page renders one zone, and the
- * alternative is a cache that grows on whatever strings it is handed.
+ * Formatters are kept for up to eight zones, so a list mixing several zones
+ * does not rebuild one on every call, while a stream of arbitrary zone strings
+ * cannot grow the cache: once it is full, the oldest zone makes room.
  */
 function zoneOffset(ms: number, timeZone: string): number {
-    if (timeZone !== zoneTag) {
-        zoneFormat = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longOffset' });
-        zoneTag = timeZone;
-    }
-
-    const [, sign, hours = '0', minutes = '0'] = OFFSET.exec(zoneFormat.format(ms)) ?? [];
+    const [, sign, hours = '0', minutes = '0'] = OFFSET.exec(zoneFormat(timeZone).format(ms)) ?? [];
 
     return sign ? (sign === '-' ? -MINUTE : MINUTE) * (+hours * 60 + +minutes) : 0;
 }

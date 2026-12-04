@@ -170,3 +170,35 @@ describe('the runtime zone', () => {
         }
     });
 });
+
+describe('zone formatter cache', () => {
+    it('keeps one formatter per recent zone instead of rebuilding on every switch', () => {
+        const Original = Intl.DateTimeFormat;
+        let created = 0;
+
+        Intl.DateTimeFormat = class extends Original {
+            constructor(...args: ConstructorParameters<typeof Original>) {
+                super(...args);
+                created += 1;
+            }
+        } as typeof Intl.DateTimeFormat;
+
+        const zones = ['Pacific/Auckland', 'America/Lima', 'Asia/Kolkata'];
+        const run = () => {
+            for (const timeZone of zones) {
+                selectUnit(Date.UTC(2024, 0, 1), Date.UTC(2024, 5, 1), { timeZone });
+            }
+        };
+
+        try {
+            run();
+            run();
+            created = 0;
+            for (let i = 0; i < 20; i++) run();
+        } finally {
+            Intl.DateTimeFormat = Original;
+        }
+
+        expect(created).toBe(0);
+    });
+});

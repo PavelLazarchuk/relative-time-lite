@@ -1,5 +1,6 @@
 import { formatAt, toMs } from './format';
 import { cancel, schedule } from './schedule';
+import { UNITS } from './selectUnit';
 import type { ScheduledTask } from './schedule';
 import type {
     DateInput,
@@ -35,6 +36,8 @@ const STEP: Record<RelativeTimeUnit, number> = {
 const clamp = (ms: number) =>
     Number.isFinite(ms) ? Math.min(Math.max(ms, MIN_DELAY), MAX_DELAY) : MIN_DELAY;
 
+const LIMIT = [60, 60, 24, 7, 4.348125, 12, 4];
+
 /**
  * How long the current text is still going to be the right one.
  *
@@ -42,22 +45,31 @@ const clamp = (ms: number) =>
  * halfway to the next value when rounding, the value itself when truncating.
  * For the fixed-length units that edge is exact — a "2 hours ago" sleeps until
  * the very moment it becomes "3 hours ago", not until the next slot on a
- * half-hourly grid — and it doubles as the ladder's own boundary, since the
- * switch to a coarser unit happens at exactly the same crossing.
+ * half-hourly grid.
+ *
+ * For a past target that edge doubles as the ladder's own boundary, since the
+ * distance only grows and the switch to a coarser unit happens at the same
+ * crossing. A future target shrinks towards now instead, so it also has to
+ * wake when the distance drops below the bound of the finer unit — "in 1 hour"
+ * at 61 minutes turns into "in 59 minutes" a minute and a half later, long
+ * before the hour value itself would round down. Every one of those bounds is
+ * exclusive on the way down, so a future wake-up lands a millisecond past it.
  *
  * Weeks, months, quarters and years have no fixed length, so the same
  * arithmetic on an average-length unit is an estimate rather than an edge.
  * Sleeping half of it converges on the crossing from below instead of risking
  * a late wake-up: a handful of no-op checks per transition, none of which
- * notifies anyone.
+ * notifies anyone. Once the estimate has passed but the calendar has not, a
+ * future target checks hourly, so it is never more than an hour late.
  */
 function nextDelay(
     diff: number,
     { value, unit }: RelativeTimeParts,
     options: RelativeTimeStoreOptions
 ): number {
-    const { rounding = 'round', justNowSeconds = 0 } = options;
+    const { rounding = 'round', justNowSeconds = 0, minUnit = 'second' } = options;
     const justNowMs = justNowSeconds * 1000;
+    const floor = rounding === 'floor';
 
     // The window ends once the distance grows back to `justNowSeconds`, which is
     // `justNowMs + diff` away whichever side of now the target sits on: a target
@@ -65,12 +77,27 @@ function nextDelay(
     if (Math.abs(diff) < justNowMs) return clamp(justNowMs + diff);
 
     const step = STEP[unit];
-    const edge = rounding === 'floor' ? (value > 0 ? value : value - 1) : value - 0.5;
-    const delay = diff - edge * step;
+    const edge = floor ? (value > 0 ? value : value - 1) : value - 0.5;
+    let delay = diff - edge * step;
+
+    if (diff > 0) {
+        const lo = UNITS.indexOf(minUnit);
+        const index = UNITS.indexOf(unit);
+
+        if (index > lo) {
+            const finer = unit === 'year' && lo < 6 ? 5 : index - 1;
+            const bound = (LIMIT[finer]! - (floor || finer === 4 ? 0 : 0.5)) * STEP[UNITS[finer]!];
+
+            delay = Math.min(delay, diff - bound);
+        }
+
+        if (justNowMs > 0) delay = Math.min(delay, diff - justNowMs);
+        if (diff - delay > 0) delay += 1;
+    }
 
     if (step < STEP.week) return clamp(delay);
 
-    return clamp(delay > 0 ? delay / 2 : step / 64);
+    return clamp(delay > 0 ? delay / 2 : diff > 0 ? STEP.hour : step / 64);
 }
 
 const watchers = new Set<() => void>();
